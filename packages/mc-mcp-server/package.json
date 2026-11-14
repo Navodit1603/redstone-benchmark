@@ -13,17 +13,20 @@
     "lint": "eslint src/",
     "typecheck": "tsc --noEmit",
     "dev": "cross-env NODE_OPTIONS=\"--max-old-space-size=2048\" tsx watch src/main.ts",
-    "start": "node dist/main.js"
+    "start": "node dist/main.js",
+    "redstone:smoke": "tsx src/redstone-smoke.ts",
+    "redstone:test:llm": "tsx src/redstone-llm-test.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.12.0",
     "@yearn-for-mines/shared": "workspace:*",
     "cors": "^2.8.5",
     "express": "^5.0.0",
-    "minecraft-data": "^3.69.0",
-    "mineflayer": "^4.37.0",
+    "minecraft-data": "3.114.0",
+    "mineflayer": "4.39.0",
     "mineflayer-collectblock": "^1.4.1",
     "mineflayer-pathfinder": "^2.4.5",
+    "prismarine-item": "^1.18.0",
     "prismarine-viewer": "^1.26.0",
     "vec3": "^0.1.10",
     "zod": "^3.25.0"

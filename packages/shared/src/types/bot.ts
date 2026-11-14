@@ -1,11 +1,13 @@
 import { z } from 'zod';
 
+export const DEFAULT_MINECRAFT_VERSION = '26.1.2';
+
 // Bot connection configuration
 export const BotConfigSchema = z.object({
   host: z.string().default('localhost'),
   port: z.number().default(25565),
   username: z.string().default('YearnForMines'),
-  version: z.string().default('1.21.4'),
+  version: z.string().default(DEFAULT_MINECRAFT_VERSION),
   auth: z.enum(['offline', 'microsoft']).default('offline'),
 });
 

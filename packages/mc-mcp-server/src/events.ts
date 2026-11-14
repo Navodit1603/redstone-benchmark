@@ -146,7 +146,7 @@ export class EventManager {
     }) as BotEventListener);
 
     // Item pickup
-    this.on('playerCollect', (collector: any, item: any) => {
+    this.on('playerCollect', (_collector: any, item: any) => {
       this.pushEvent('item_pickup', {
         name: item?.name ?? 'unknown',
         count: item?.count ?? 1,

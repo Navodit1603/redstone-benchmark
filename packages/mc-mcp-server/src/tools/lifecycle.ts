@@ -1,7 +1,8 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod/v4';
 import type { BotManager } from '../bot-manager.js';
-import { textResult, errorResult, dataResult, transientErrorResult } from '@yearn-for-mines/shared';
+import { DEFAULT_MINECRAFT_VERSION, textResult, errorResult, dataResult, transientErrorResult } from '@yearn-for-mines/shared';
+import { Vec3 } from 'vec3';
 
 export function registerBotConnectTool(server: McpServer, botManager: BotManager): void {
   server.registerTool(
@@ -10,11 +11,11 @@ export function registerBotConnectTool(server: McpServer, botManager: BotManager
       title: 'Connect Bot',
       description: 'Connect the bot to a Minecraft server',
       inputSchema: {
-        host: z.string().default('localhost').describe('Server hostname or IP address'),
-        port: z.number().default(25565).describe('Server port'),
-        username: z.string().default('YearnForMines').describe('Bot username'),
-        version: z.string().default('1.21.4').describe('Minecraft version'),
-        auth: z.enum(['offline', 'microsoft']).default('offline').describe('Authentication mode'),
+        host: z.string().default(botManager.defaults?.host ?? 'localhost').describe('Server hostname or IP address'),
+        port: z.number().int().min(1).max(65535).default(botManager.defaults?.port ?? 25565).describe('Server port'),
+        username: z.string().default(botManager.defaults?.username ?? 'YearnForMines').describe('Bot username'),
+        version: z.string().default(botManager.defaults?.version ?? DEFAULT_MINECRAFT_VERSION).describe('Minecraft version'),
+        auth: z.enum(['offline', 'microsoft']).default(botManager.defaults?.auth ?? 'offline').describe('Authentication mode'),
       },
     },
     async ({ host, port, username, version, auth }) => {
@@ -110,32 +111,15 @@ export function registerBotStatusTool(server: McpServer, botManager: BotManager)
       }
 
       const nearbyEntities = Object.values(bot.entities || {})
-        .filter((e: any) =>
-          e &&
-          e !== bot.entity &&
-          e.name &&
-          e.isValid !== false &&
-          e.position &&
-          (typeof bot.entity.position.distanceTo === 'function'
-            ? bot.entity.position.distanceTo(e.position) <= 16
-            : Math.sqrt(
-                Math.pow(bot.entity.position.x - e.position.x, 2) +
-                Math.pow(bot.entity.position.y - e.position.y, 2) +
-                Math.pow(bot.entity.position.z - e.position.z, 2)
-              ) <= 16)
-        )
-        .map((e: any) => {
-          const dist = typeof bot.entity.position.distanceTo === 'function'
-            ? bot.entity.position.distanceTo(e.position)
-            : Math.sqrt(
-                Math.pow(bot.entity.position.x - e.position.x, 2) +
-                Math.pow(bot.entity.position.y - e.position.y, 2) +
-                Math.pow(bot.entity.position.z - e.position.z, 2)
-              );
+        .filter(e => e && e !== bot.entity && e.name && e.isValid !== false && e.position)
+        .map(entity => ({ entity, distance: Math.hypot(entity.position.x - bot.entity.position.x,
+          entity.position.y - bot.entity.position.y, entity.position.z - bot.entity.position.z) }))
+        .filter(({ distance }) => distance <= 16)
+        .map(({ entity: e, distance: dist }) => {
           return {
             name: e.name,
             type: e.type,
-            health: e.health ?? null,
+            health: (e as typeof e & { health?: number }).health ?? null,
             distance: Math.round(dist * 10) / 10,
             position: {
               x: Math.floor(e.position.x),
@@ -144,22 +128,35 @@ export function registerBotStatusTool(server: McpServer, botManager: BotManager)
             },
           };
         })
-        .sort((a: any, b: any) => a.distance - b.distance)
+        .sort((a, b) => a.distance - b.distance)
         .slice(0, 10);
 
       const inventory = typeof bot.inventory?.items === 'function'
-        ? bot.inventory.items().map((i: any) => ({ name: i.name, count: i.count }))
+        ? bot.inventory.items().map(i => ({ name: i.name, count: i.count }))
         : [];
 
       return dataResult({
         connected: true,
         username: bot.username,
+        actionState: botManager.actionState,
         position: {
           x: bot.entity.position.x,
           y: bot.entity.position.y,
           z: bot.entity.position.z,
         },
+        dimension: bot.game?.dimension,
         health: bot.health ?? 20,
+        food: bot.food,
+        oxygen: bot.oxygenLevel,
+        heldItem: bot.heldItem?.name ?? null,
+        effects: bot.entity.effects,
+        timeOfDay: bot.time?.timeOfDay,
+        isRaining: bot.isRaining,
+        localTerrain: [[0, -1, 0], [0, 0, 0], [0, 1, 0], [0, 2, 0], [1, 0, 0], [-1, 0, 0], [0, 0, 1], [0, 0, -1]].map(([dx, dy, dz]) => {
+          const position = new Vec3(Math.floor(bot.entity.position.x) + dx, Math.floor(bot.entity.position.y) + dy, Math.floor(bot.entity.position.z) + dz);
+          return { position, block: bot.blockAt?.(position)?.name ?? 'unloaded' };
+        }),
+        recentEvents: botManager.events.peek().filter(event => ['chat', 'death', 'player_damage', 'item_pickup', 'kicked'].includes(event.type)).slice(-8),
         gameMode: bot.game?.gameMode ?? 'survival',
         inventory,
         nearbyEntities,

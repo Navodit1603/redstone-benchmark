@@ -3,13 +3,14 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "Agentic system using MCP to control a Minecraft bot with MemPalace memory and local LLM",
+  "description": "Minecraft agent harness with MCP tools, persistent memory, and cloud Gemma4",
   "license": "MIT",
   "scripts": {
     "build": "pnpm -r run build",
-    "dev": "node scripts/dev-up-deps.mjs && pnpm --filter @yearn-for-mines/shared build && concurrently --names mcp,web,agent --prefix-colors cyan,green,magenta --kill-others-on-fail \"pnpm dev:mcp\" \"pnpm dev:web\" \"pnpm dev:agent\"",
-    "dev:webstack": "node scripts/dev-up-deps.mjs && pnpm --filter @yearn-for-mines/shared build && concurrently --names mcp,web --prefix-colors cyan,green --kill-others-on-fail \"pnpm dev:mcp\" \"pnpm dev:web\"",
-    "test": "pnpm -r run test",
+    "dev": "node scripts/dev-up-deps.mjs && pnpm --filter @yearn-for-mines/agent... build && concurrently --names mcp,web,dashboard --prefix-colors cyan,green,magenta --kill-others-on-fail \"pnpm dev:mcp\" \"pnpm dev:web\" \"pnpm start:web\"",
+    "dev:webstack": "pnpm dev",
+    "dev:local": "bash scripts/start-local.sh",
+    "test": "node --test scripts/__tests__/*.test.mjs && pnpm -r run test",
     "test:coverage": "pnpm -r run test:coverage",
     "lint": "pnpm -r run lint",
     "typecheck": "pnpm -r run typecheck",
@@ -26,12 +27,15 @@
     "dev:minecraft": "docker compose -f docker/docker-compose.yml up minecraft-server -d",
     "docker:reset": "docker compose -f docker/docker-compose.yml down -v",
     "postinstall": "node scripts/ensure-env.mjs",
-    "dev:all": "pnpm run dev:webstack",
-    "dev:all:agent": "pnpm run dev"
+    "dev:all": "pnpm dev",
+    "dev:all:agent": "node scripts/dev-up-deps.mjs && pnpm --filter @yearn-for-mines/agent... build && concurrently --names mcp,agent --kill-others-on-fail \"pnpm dev:mcp\" \"pnpm dev:agent\"",
+    "redstone:smoke": "pnpm --filter @yearn-for-mines/mc-mcp-server redstone:smoke",
+    "redstone:test:llm": "pnpm --filter @yearn-for-mines/mc-mcp-server redstone:test:llm",
+    "startup:check": "node scripts/dev-up-deps.mjs --check-only && pnpm --filter @yearn-for-mines/agent... build && pnpm --filter @yearn-for-mines/agent startup:check"
   },
   "engines": {
-    "node": ">=20.0.0",
-    "pnpm": ">=9.0.0"
+    "node": ">=22.0.0",
+    "pnpm": ">=12.9.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -40,5 +44,6 @@
     "eslint-plugin-react": "^7.37.5",
     "eslint-plugin-react-hooks": "^7.0.1",
     "typescript-eslint": "^8.58.2"
-  }
+  },
+  "packageManager": "pnpm@12.9.1"
 }

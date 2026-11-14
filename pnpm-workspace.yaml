@@ -1,2 +1,9 @@
 packages:
   - "packages/*"
+
+# Protocol, registry, physics and item libraries must share the same version data.
+overrides:
+  minecraft-data: 3.114.0
+
+allowBuilds:
+  esbuild: true

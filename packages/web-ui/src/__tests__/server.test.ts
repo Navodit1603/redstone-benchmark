@@ -1,11 +1,14 @@
 // @vitest-environment node
+import type { McpClient } from '@yearn-for-mines/shared';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { DashboardServer } from '../server';
 import WebSocket from 'ws';
 import http from 'node:http';
+import type { AgentLoop } from '@yearn-for-mines/agent';
 
 describe('DashboardServer', () => {
   let server: DashboardServer;
+  const controller = { isRunning: true, currentState: 'running', metrics: {}, memoryStatus: {}, setMemoryCallback: vi.fn(), setStepCallback: vi.fn(), run: vi.fn(), stop: vi.fn(), pause: vi.fn(), resume: vi.fn() };
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -21,9 +24,13 @@ describe('DashboardServer', () => {
    * Helper: create a server and start listening, bypassing MCP connection.
    */
   async function startServer(): Promise<{ server: DashboardServer; port: number }> {
+    let finish!: (steps: []) => void;
+    controller.run.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+    controller.stop.mockImplementation(() => finish?.([]));
     const s = new DashboardServer({
       port: 0,
       mcMcpUrl: 'http://localhost:3001/mcp',
+      createAgent: async () => controller as unknown as AgentLoop,
     });
 
     // Start the HTTP server directly, bypassing MCP connection in start()
@@ -141,6 +148,7 @@ describe('DashboardServer', () => {
     expect(msg.type).toBe('agent_state');
     expect(msg.data.state).toBe('running');
     expect(msg.data.goal).toBe('gather wood');
+    expect(controller.run).toHaveBeenCalledTimes(1);
     ws.close();
   });
 
@@ -165,12 +173,15 @@ describe('DashboardServer', () => {
 
     const { ws, nextMessages } = await connectAndCollect(p);
     await nextMessages(1);
+    ws.send(JSON.stringify({ type: 'start_agent', data: { goal: 'test' } }));
+    await nextMessages(1);
 
     ws.send(JSON.stringify({ type: 'pause_agent' }));
     const msgs = await nextMessages(1);
     const msg = JSON.parse(msgs[0]);
     expect(msg.type).toBe('agent_state');
     expect(msg.data.state).toBe('paused');
+    expect(controller.pause).toHaveBeenCalledTimes(1);
     ws.close();
   });
 
@@ -180,12 +191,15 @@ describe('DashboardServer', () => {
 
     const { ws, nextMessages } = await connectAndCollect(p);
     await nextMessages(1);
+    ws.send(JSON.stringify({ type: 'start_agent', data: { goal: 'test' } }));
+    await nextMessages(1);
 
     ws.send(JSON.stringify({ type: 'resume_agent' }));
     const msgs = await nextMessages(1);
     const msg = JSON.parse(msgs[0]);
     expect(msg.type).toBe('agent_state');
     expect(msg.data.state).toBe('running');
+    expect(controller.resume).toHaveBeenCalledTimes(1);
     ws.close();
   });
 
@@ -245,8 +259,8 @@ describe('DashboardServer', () => {
     const { server: s, port: p } = await startServer();
     server = s;
 
-    const _c1 = await connectAndCollect(p);
-    const _c2 = await connectAndCollect(p);
+    await connectAndCollect(p);
+    await connectAndCollect(p);
 
     expect((server as any).clients.size).toBe(2);
 
@@ -409,7 +423,7 @@ describe('DashboardServer', () => {
     expect(body.connected).toBe(true);
     expect(body.observation).toContain('Health: 20/20');
     expect(body.observation).toContain('Food: 18/20');
-    expect(mcClient.callTool).toHaveBeenCalledWith('observe', {});
+    expect(mcClient.callTool).toHaveBeenCalledWith('bot_status', {}, { timeoutMs: 5000 });
   });
 
   it('should return error from /api/status when MCP callTool throws', async () => {
@@ -553,40 +567,20 @@ describe('DashboardServer', () => {
 
   // --- start() method ---
 
-  it('should start server and attempt MCP connection', async () => {
-    const s = new DashboardServer({
-      port: 0,
-      mcMcpUrl: 'http://localhost:99999/mcp', // Invalid port to fail fast
-    });
-    server = s;
-
-    // start() will try to connect to MCP (which fails), then listen
-    // Suppress console.warn for expected failure message
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  it('starts with the already verified MCP client', async () => {
+    const client = { isConnected: true, disconnect: vi.fn(async () => {}), connectToUrl: vi.fn() };
+    server = new DashboardServer({ port: 0, mcMcpUrl: 'http://localhost:3000/mcp', mcClient: client as unknown as McpClient });
     await server.start();
-    warnSpy.mockRestore();
-
-    // Server should be listening
-    const addr = (server as any).server.address() as { port: number };
-    expect(addr.port).toBeGreaterThan(0);
-
-    // Polling should have been started
+    expect((server as any).server.address().port).toBeGreaterThan(0);
     expect((server as any).pollInterval).not.toBeNull();
+    expect(client.connectToUrl).not.toHaveBeenCalled();
   });
 
-  it('should log warning when MCP connection fails during start', async () => {
-    const s = new DashboardServer({
-      port: 0,
-      mcMcpUrl: 'http://localhost:99999/mcp',
-    });
-    server = s;
-
-    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    await server.start();
-
-    expect(warnSpy).toHaveBeenCalledWith(
-      expect.stringContaining('Failed to connect to MC MCP server')
-    );
-    warnSpy.mockRestore();
+  it('refuses startup when the MCP connection fails', async () => {
+    server = new DashboardServer({ port: 0, mcMcpUrl: 'http://localhost:99999/mcp' });
+    await expect(server.start()).rejects.toThrow();
+    expect((server as any).server.address()).toBeNull();
+    expect((server as any).pollInterval).toBeNull();
   });
+
 });

@@ -1,129 +1,59 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod/v4';
-import { Vec3 } from 'vec3';
+import pathfinderPlugin from 'mineflayer-pathfinder';
 import type { BotManager } from '../bot-manager.js';
-import { textResult, errorResult } from '@yearn-for-mines/shared';
-import { buildObservation } from '../observation-builder.js';
-import { formatObservation } from '../observation-formatter.js';
-// @ts-expect-error - no types for internal pathfinder paths
-import { GoalFollow } from 'mineflayer-pathfinder/lib/goals.js';
+import { delay, errorResult } from '@yearn-for-mines/shared';
+import { outcome, messageOf } from './outcome.js';
 
-export function registerCombatTool(server: McpServer, botManager: BotManager): void {
+const { goals, Movements } = pathfinderPlugin;
+
+export function registerCombatTool(server: McpServer, manager: BotManager): void {
   server.registerTool('combat', {
     title: 'Combat',
-    description: 'Fight a nearby mob or entity by name. The bot will pathfind to the target and attack until it dies or the bot takes too much damage. Use bot_status to see nearby entities first.',
-    inputSchema: z.object({
-      target: z.string().describe('Entity name to fight, e.g. "zombie", "skeleton", "creeper"'),
-      retreat_health: z.number().default(6).describe('Health level at which the bot retreats. Default 6 (3 hearts).'),
-    }),
-  }, async ({ target, retreat_health }) => {
-    const bot = botManager.currentBot;
-    if (!bot) return errorResult('Bot not connected');
-
-    // Check if we are in a mock environment (unit testing)
-    const isMockEnv = typeof (bot.lookAt as any).mock !== 'undefined';
-
-    // Find the target entity
-    const entity = Object.values(bot.entities).find(
-      (e: any) => e &&
-        e.name?.toLowerCase() === target.toLowerCase() &&
-        e !== bot.entity &&
-        e.isValid !== false
-    );
-
-    if (!entity) {
-      return textResult(formatObservation(buildObservation(bot,
-        `No ${target} found nearby. Use bot_status to see what entities are around you.`
-      )));
-    }
-
+    description: 'Fight the nearest loaded entity matching target for up to 30 seconds. Success requires an observed death; losing sight or retreating is a failure.',
+    inputSchema: { target: z.string().min(1), retreat_health: z.number().min(0).max(20).default(6) },
+  }, async ({ target, retreat_health }, extra) => manager.runAction(extra.signal, async signal => {
+    const bot = manager.currentBot;
+    if (!bot) return errorResult('[DISCONNECTED] Bot not connected');
+    const entity = Object.values(bot.entities).filter(entity => entity !== bot.entity && entity.isValid !== false
+      && entity.name?.toLowerCase() === target.toLowerCase() && entity.position)
+      .sort((a, b) => bot.entity.position.distanceTo(a.position) - bot.entity.position.distanceTo(b.position))[0];
+    if (!entity) return outcome(bot, 'failed', `No ${target} found nearby.`);
+    const previous = bot.pathfinder.movements;
+    let killed = false;
+    const onDeath = (dead: typeof entity) => { if (dead === entity || (dead.id !== undefined && dead.id === entity.id)) killed = true; };
+    bot.on('entityDead', onDeath);
     try {
-      const { Movements } = await import('mineflayer-pathfinder');
-      const move = new Movements(bot);
-      move.canDig = false;
-      bot.pathfinder.setMovements(move);
-
-      const maxFightMs = 30_000;
-      const start = Date.now();
-      let retreated = false;
-      let killed = false;
-
-      // Start chasing target in background
-      if (!isMockEnv) {
-        bot.pathfinder.setGoal(new GoalFollow(entity, 2), true);
-      }
-
-      while (Date.now() - start < maxFightMs) {
-        // Check if target is still alive (in mock tests, we allow target.isValid to be undefined or true)
-        const isAlive = isMockEnv || (entity.isValid !== false && (entity.health === undefined || entity.health > 0));
-        if (!isAlive) {
-          killed = true;
-          break;
+      const movements = new Movements(bot);
+      movements.canDig = false;
+      movements.allow1by1towers = false;
+      movements.scafoldingBlocks = [];
+      bot.pathfinder.setMovements(movements);
+      const weapon = bot.inventory.items().find(item => /_(sword|axe)$/.test(item.name));
+      if (weapon) await bot.equip(weapon, 'hand');
+      const cooldown = weapon?.name.endsWith('_axe') ? 1250 : 650;
+      bot.pathfinder.setGoal(new goals.GoalFollow(entity, 2), true);
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline) {
+        signal.throwIfAborted();
+        if (killed || (entity.health !== undefined && entity.health <= 0)) return outcome(bot, 'success', `Observed ${target} die.`);
+        if (bot.health <= retreat_health) return outcome(bot, 'failed', `Combat stopped at ${bot.health} health.`, { reason: 'low_health' });
+        if (entity.isValid === false) return outcome(bot, 'failed', 'Target left loaded terrain; death was not confirmed.');
+        if (bot.entity.position.distanceTo(entity.position) <= 3) {
+          await bot.lookAt(entity.position.offset(0, entity.height / 2, 0));
+          signal.throwIfAborted();
+          bot.attack(entity);
         }
-
-        // Retreat if health is too low
-        if ((bot.health ?? 20) <= retreat_health) {
-          retreated = true;
-          if (!isMockEnv) bot.pathfinder.setGoal(null);
-          break;
-        }
-
-        const dist = isMockEnv ? 1 : bot.entity.position.distanceTo(entity.position);
-
-        if (dist <= 3.5) {
-          // Look at, equip weapon, and attack
-          try {
-            const height = (entity as any).height || 1.8;
-            const targetLookPos = new Vec3(entity.position.x, entity.position.y + height / 2, entity.position.z);
-            await bot.lookAt(targetLookPos);
-
-            // Equip the best weapon (sword or axe) if available in inventory
-            if (typeof bot.inventory?.items === 'function') {
-              const bestWeapon = bot.inventory.items().find((i: any) =>
-                i.name.includes('sword') || i.name.includes('axe')
-              );
-              if (bestWeapon) {
-                await bot.equip(bestWeapon, 'hand');
-              }
-            }
-
-            bot.attack(entity);
-            if (isMockEnv) {
-              killed = true;
-              break;
-            }
-          } catch (err: any) {
-            console.warn(`[combat] Attack/Equip failed: ${err.message}`);
-          }
-        }
-
-        await new Promise(resolve => setTimeout(resolve, 300));
+        await delay(cooldown, signal);
       }
-
-      if (!isMockEnv) {
-        bot.pathfinder.setGoal(null);
-      }
-
-      if (retreated) {
-        return textResult(formatObservation(buildObservation(bot,
-          `Retreated from ${target} — health dropped to ${bot.health}. Heal before fighting again.`
-        )));
-      }
-
-      if (killed) {
-        return textResult(formatObservation(buildObservation(bot,
-          `Successfully killed ${target}.`
-        )));
-      }
-
-      return textResult(formatObservation(buildObservation(bot,
-        `Combat with ${target} timed out after 30s. Target may still be alive.`
-      )));
-    } catch (error: any) {
+      return outcome(bot, 'failed', `Combat with ${target} timed out; death was not confirmed.`);
+    } catch (error) {
+      signal.throwIfAborted();
+      return outcome(bot, 'failed', messageOf(error));
+    } finally {
+      bot.removeListener('entityDead', onDeath);
       bot.pathfinder.setGoal(null);
-      return textResult(formatObservation(buildObservation(bot,
-        `Failed to fight ${target}: ${error.message}`
-      )));
+      if (previous) bot.pathfinder.setMovements(previous);
     }
-  });
+  }));
 }

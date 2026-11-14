@@ -36,13 +36,16 @@ describe('loadConfig', () => {
     expect(config.minecraft.host).toBe('localhost');
     expect(config.minecraft.port).toBe(25565);
     expect(config.minecraft.username).toBe('YearnForMines');
-    expect(config.minecraft.version).toBe('1.21.4');
+    expect(config.minecraft.version).toBe('26.1.2');
     expect(config.minecraft.auth).toBe('offline');
 
     expect(config.mcpServer.port).toBe(3000);
+    expect(config.mcpServer.toolProfile).toBe('redstone');
+    expect(config.agent.knowledgeFile).toMatch(/knowledge\/redstone-basics\.md$/);
+    expect(config.agent.memoryNamespace).toBe('redstone');
     expect(config.mcpServer.host).toBe('0.0.0.0');
 
-    expect(config.agent.goal).toBe('Find a tree and gather wood');
+    expect(config.agent.goal).toBe('Inspect the creative redstone workspace and report readiness');
     expect(config.agent.maxIterations).toBe(100);
     expect(config.agent.maxRetries).toBe(3);
     expect(config.agent.maxObservationTokens).toBe(2000);
@@ -50,7 +53,9 @@ describe('loadConfig', () => {
     expect(config.agent.loopDelayMs).toBe(500);
 
     expect(config.llm.baseUrl).toBe('http://localhost:11434/v1');
-    expect(config.llm.model).toBe('llama3.2');
+    expect(config.llm.inferenceMode).toBe('cloud');
+    expect(config.llm.enableThinking).toBeUndefined();
+    expect(config.llm.model).toBe('gemma4:31b-cloud');
     expect(config.llm.visionModel).toBeUndefined();
     expect(config.llm.apiKey).toBeUndefined();
     expect(config.llm.maxTokens).toBe(2048);
@@ -60,6 +65,14 @@ describe('loadConfig', () => {
 
     expect(config.webUi.port).toBe(8080);
     expect(config.webUi.mcMcpUrl).toBe('http://localhost:3000/mcp');
+  });
+
+  it('loads an explicit SSH-tunnel configuration without treating false as truthy', () => {
+    process.env.LLM_INFERENCE_MODE = 'ssh-tunnel';
+    process.env.LLM_ENABLE_THINKING = 'false';
+    process.env.LLM_BASE_URL = 'http://127.0.0.1:18000/v1';
+    process.env.LLM_MODEL = 'google/gemma-4-31B-it-qat-w4a16-ct';
+    expect(loadConfig().llm).toMatchObject({ inferenceMode: 'ssh-tunnel', enableThinking: false, baseUrl: process.env.LLM_BASE_URL, model: process.env.LLM_MODEL });
   });
 
   it('should override defaults with env vars', () => {
@@ -86,6 +99,14 @@ describe('loadConfig', () => {
     expect(config.agent.maxIterations).toBe(50);
     expect(config.llm.temperature).toBe(0.3);
     expect(config.webUi.port).toBe(9090);
+  });
+
+  it('allows survival tools and a knowledge-free experiment explicitly', () => {
+    process.env.MC_TOOL_PROFILE = 'survival';
+    process.env.AGENT_KNOWLEDGE_FILE = '';
+    const config = loadConfig();
+    expect(config.mcpServer.toolProfile).toBe('survival');
+    expect(config.agent.knowledgeFile).toBe('');
   });
 
   it('should coerce string env vars to correct types', () => {

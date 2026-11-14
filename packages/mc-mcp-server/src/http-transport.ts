@@ -3,8 +3,8 @@ import { randomUUID } from 'node:crypto';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { BotManager } from './bot-manager.js';
-import { EventManager } from './events.js';
-import { registerBotConnectTool, registerBotStatusTool } from './tools/lifecycle.js';
+import { registerLifecycleTools } from './tools/lifecycle.js';
+import { registerChatTool } from './tools/chat.js';
 import { registerGatherMaterialsTool } from './tools/gather_materials.js';
 import { registerCraftItemsTool } from './tools/craft_items.js';
 import { registerSmeltItemsTool } from './tools/smelt_items.js';
@@ -16,9 +16,12 @@ import { registerEscapeHoleTool } from './tools/escape_hole.js';
 import { registerExploreTool } from './tools/explore.js';
 import { registerCraftMacroTool, registerInteractBlockMacroTool } from './tools/macro/index.js';
 import { registerRecipeLookupTool } from './tools/recipe-table.js';
-
+import { registerDiscoveryTools } from './tools/discovery.js';
+import { registerScreenshotTool } from './tools/screenshot-tool.js';
+import { registerRedstoneTools } from './tools/redstone.js';
 
 export interface HttpTransportOptions {
+  toolProfile: 'redstone' | 'survival';
   port: number;
   host: string;
   serverName: string;
@@ -44,13 +47,12 @@ export class McpHttpServer {
   private httpServer: http.Server | null = null;
   private sessions: Map<string, SessionState> = new Map();
   private botManager: BotManager;
-  private eventManager: EventManager;
   private options: HttpTransportOptions;
 
   constructor(botManager: BotManager, options: Partial<HttpTransportOptions> = {}) {
     this.botManager = botManager;
-    this.eventManager = new EventManager();
     this.options = {
+      toolProfile: options.toolProfile ?? 'survival',
       port: options.port ?? 3000,
       host: options.host ?? '127.0.0.1',
       serverName: options.serverName ?? 'yearn-for-mines-mcp',
@@ -67,8 +69,14 @@ export class McpHttpServer {
       version: this.options.serverVersion,
     });
 
-    registerBotConnectTool(server, this.botManager);
-    registerBotStatusTool(server, this.botManager);
+    registerLifecycleTools(server, this.botManager);
+    registerChatTool(server, this.botManager);
+    registerDiscoveryTools(server, this.botManager);
+    registerScreenshotTool(server, this.botManager, this.botManager.currentScreenshotCapture);
+    if (this.options.toolProfile === 'redstone') {
+      registerRedstoneTools(server, this.botManager);
+      return server;
+    }
     registerGatherMaterialsTool(server, this.botManager);
     registerCraftItemsTool(server, this.botManager);
     registerSmeltItemsTool(server, this.botManager);

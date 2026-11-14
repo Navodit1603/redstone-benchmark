@@ -4,7 +4,10 @@ RUN apt-get update && \
     apt-get install -y --no-install-recommends curl && \
     rm -rf /var/lib/apt/lists/*
 
-RUN pip install --no-cache-dir mempalace chromadb mcp
+ENV VIRTUAL_ENV=/opt/venv
+RUN python -m venv "$VIRTUAL_ENV"
+ENV PATH="/opt/venv/bin:$PATH"
+RUN python -m pip install --no-cache-dir mempalace==3.10.0 "mcp>=1.12,<2"
 
 COPY docker/mempalace_http.py /app/mempalace_http.py
 

@@ -1,4 +1,5 @@
 import type { Bot } from 'mineflayer';
+import { inventoryCounts } from './inventory.js';
 import { Vec3 } from 'vec3';
 import type { BlockObservation, EntityObservation, DroppedItem } from '@yearn-for-mines/shared';
 
@@ -47,15 +48,6 @@ function classifyHostility(name: string): 'always_hostile' | 'neutral' | 'passiv
   if (ALWAYS_HOSTILE.has(name)) return 'always_hostile';
   if (NEUTRAL.has(name)) return 'neutral';
   return 'passive';
-}
-
-function getTimePhase(time: number): 'sunrise' | 'day' | 'noon' | 'sunset' | 'night' | 'midnight' {
-  if (time >= 0 && time < 6000) return 'day';
-  if (time >= 6000 && time < 6500) return 'noon';
-  if (time >= 6500 && time < 12000) return 'sunset';
-  if (time >= 12000 && time < 18000) return 'night';
-  if (time >= 18000 && time < 23000) return 'midnight';
-  return 'sunrise';
 }
 
 function getBiomeName(bot: Bot): string {
@@ -241,88 +233,6 @@ export function getNearbyDroppedItems(bot: Bot): DroppedItem[] {
   return items;
 }
 
-
-
-
-
-function getInventorySummary(bot: Bot): Record<string, number> {
-  const summary: Record<string, number> = {};
-  const inventory = bot.inventory;
-
-  for (const slot of inventory.slots) {
-    if (!slot) continue;
-    summary[slot.name] = (summary[slot.name] ?? 0) + slot.count;
-  }
-
-  return summary;
-}
-
-
-
-
-export function getCraftableItems(bot: Bot): { name: string; displayName: string; requiresCraftingTable: boolean }[] {
-  const craftable: { name: string; displayName: string; requiresCraftingTable: boolean }[] = [];
-  const _tableRecipes: any[] = [];
-
-  try {
-    // Get all recipes the bot can make with current inventory
-    for (const name in bot.registry.items) {
-      const item = bot.registry.items[name];
-      if (!item) continue;
-
-      const recipes = bot.recipesFor(item.id, null, 1, null);
-      if (!recipes || recipes.length === 0) continue;
-
-      for (const recipe of recipes) {
-        // Check if the bot has all required ingredients
-        if (canCraftRecipe(bot, recipe)) {
-          craftable.push({
-            name: item.name,
-            displayName: item.displayName ?? item.name,
-            requiresCraftingTable: recipe.requiresTable ?? false,
-          });
-          break; // Only need one recipe per item
-        }
-      }
-    }
-  } catch {
-    // Recipe lookup can fail in test environments or before bot is connected
-  }
-
-  return craftable;
-}
-
-function canCraftRecipe(bot: Bot, recipe: any): boolean {
-  try {
-    if (!recipe || !recipe.delta) return false;
-
-    // delta contains positive (outputs) and negative (inputs) values
-    for (const item of recipe.delta) {
-      if (item.count < 0) {
-        // This is an ingredient - check if we have enough
-        const count = countItemInInventory(bot, item.id);
-        if (count < Math.abs(item.count)) return false;
-      }
-    }
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function countItemInInventory(bot: Bot, itemId: number): number {
-  let count = 0;
-  const inventory = bot.inventory;
-  for (const slot of inventory.slots) {
-    if (slot && slot.type === itemId) {
-      count += slot.count;
-    }
-  }
-  return count;
-}
-
-
-
 export function buildObservation(bot: Bot, outcomeDescription?: string): ContextFrame {
   const pos = bot.entity.position;
 
@@ -369,9 +279,7 @@ export function buildObservation(bot: Bot, outcomeDescription?: string): Context
       oxygen: bot.oxygenLevel ?? 20,
       position: { x: Number(pos.x.toFixed(1)), y: Number(pos.y.toFixed(1)), z: Number(pos.z.toFixed(1)), dimension: bot.game?.dimension ?? 'overworld', biome: getBiomeName(bot) },
     },
-    inventorySummary: getInventorySummary(bot),
+    inventorySummary: inventoryCounts(bot),
     pointsOfInterest,
   };
 }
-
-export { classifyHostility, getTimePhase };

@@ -11,6 +11,18 @@ describe('LlmClient', () => {
   });
 
   describe('constructor', () => {
+    it('preserves an explicit false thinking setting for vLLM without adding it by default', () => {
+      const normal = new LlmClient({ baseUrl: mockBaseUrl, model: mockModel });
+      const remote = new LlmClient({ baseUrl: mockBaseUrl, model: mockModel, enableThinking: false });
+      expect(normal.buildRequestBody([], [])).not.toHaveProperty('chat_template_kwargs');
+      expect(remote.buildRequestBody([], [])).toHaveProperty('chat_template_kwargs', { enable_thinking: false });
+    });
+    it('sends reasoning control only when explicitly configured', () => {
+      const normal = new LlmClient({ baseUrl: mockBaseUrl, model: mockModel });
+      const testClient = new LlmClient({ baseUrl: mockBaseUrl, model: mockModel, reasoningEffort: 'none' });
+      expect(normal.buildRequestBody([], [])).not.toHaveProperty('reasoning_effort');
+      expect(testClient.buildRequestBody([], [])).toHaveProperty('reasoning_effort', 'none');
+    });
     it('should create a client with required options', () => {
       const client = new LlmClient({
         baseUrl: mockBaseUrl,
@@ -60,6 +72,13 @@ describe('LlmClient', () => {
   });
 
   describe('formatSystemPrompt', () => {
+    it('keeps supplied component knowledge separate from recalled experience', () => {
+      const client = new LlmClient({ baseUrl: mockBaseUrl, model: mockModel });
+      const prompt = client.formatSystemPrompt('Build', [], 'A previous run failed', 'Pistons push blocks');
+      expect(prompt).toContain('Base domain knowledge:\nPistons push blocks');
+      expect(prompt).toContain('Relevant memories from past experience:\nA previous run failed');
+      expect(client.formatSystemPrompt('Build', [])).not.toContain('Base domain knowledge:');
+    });
     it('should include tool descriptions when provided', () => {
       const client = new LlmClient({
         baseUrl: mockBaseUrl,
@@ -75,6 +94,13 @@ describe('LlmClient', () => {
       expect(prompt).toContain('observe');
       expect(prompt).toContain('dig_block');
       expect(prompt).toContain('Gather wood');
+    });
+
+    it('leaves gameplay strategies to discovery instead of seeded recipes', () => {
+      const client = new LlmClient({ baseUrl: mockBaseUrl, model: mockModel });
+      const prompt = client.formatSystemPrompt('Explore', []);
+      expect(prompt).toContain('save_skill');
+      expect(prompt).not.toMatch(/stone_pickaxe|oak_log|RESOURCE RULES|3 cobblestone/);
     });
 
     it('should include memory context when provided', () => {
@@ -433,7 +459,7 @@ describe('LlmClient', () => {
       vi.spyOn(globalThis, 'fetch').mockResolvedValue({
         ok: true,
         json: vi.fn().mockResolvedValue({
-          models: [{ name: 'llama3.2' }, { name: 'llava' }],
+          data: [{ id: 'llama3.2' }, { id: 'llava' }],
         }),
       } as any);
 
@@ -444,6 +470,7 @@ describe('LlmClient', () => {
 
       const models = await client.listModels();
       expect(models).toEqual(['llama3.2', 'llava']);
+      expect(fetch).toHaveBeenCalledWith(`${mockBaseUrl}/models`, expect.objectContaining({ signal: expect.any(AbortSignal) }));
     });
 
     it('should return empty array when endpoint is unreachable', async () => {

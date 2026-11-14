@@ -9,7 +9,7 @@ describe('Zod schema validation', () => {
       expect(config.host).toBe('localhost');
       expect(config.port).toBe(25565);
       expect(config.username).toBe('YearnForMines');
-      expect(config.version).toBe('1.21.4');
+      expect(config.version).toBe('26.1.2');
       expect(config.auth).toBe('offline');
     });
 

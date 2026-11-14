@@ -2,6 +2,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { BotManager } from '../bot-manager.js';
 import type { Bot } from 'mineflayer';
 import type { BotConfig } from '@yearn-for-mines/shared';
+import { EventEmitter } from 'node:events';
 
 function createMockBot(overrides: Record<string, any> = {}): Bot {
   return {
@@ -263,6 +264,24 @@ describe('BotManager - connect', () => {
 });
 
 describe('BotManager - disconnect', () => {
+  it('handles synchronous end events and clears the disconnect timer', async () => {
+    vi.useFakeTimers();
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const events = new EventEmitter();
+      const bot = createMockBot({
+        once: events.once.bind(events),
+        quit: vi.fn(() => events.emit('end')),
+        removeAllListeners: vi.fn(() => events.removeAllListeners()),
+      });
+      const manager = new BotManager(); manager.setBot(bot);
+      expect(manager.disconnect().success).toBe(true);
+      expect(bot.removeAllListeners).toHaveBeenCalledTimes(1);
+      expect(vi.getTimerCount()).toBe(0);
+      await vi.advanceTimersByTimeAsync(3000);
+      expect(warn).not.toHaveBeenCalled();
+    } finally { warn.mockRestore(); vi.useRealTimers(); }
+  });
   it('should disconnect a connected bot', () => {
     const mockBot = createMockBot();
     const manager = new BotManager();

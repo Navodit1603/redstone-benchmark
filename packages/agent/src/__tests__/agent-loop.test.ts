@@ -76,40 +76,7 @@ describe('AgentLoop', () => {
     chatSpy = vi.fn();
   });
 
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
-  
-
   describe('abort behavior', () => {
-
-
-
 
     it('stop() should trigger abort via internal controller', async () => {
       const observeResult = mockToolResult('Observation');
@@ -130,16 +97,10 @@ describe('AgentLoop', () => {
         loop.stop();
       });
 
-      const _steps = await loop.run();
+      await loop.run();
       expect(loop.isRunning).toBe(false);
     });
   });
-
-  
-
-  
-
-  
 
   describe('stall detection', () => {
     it('injects meta-instruction after 3 identical failing tool calls', async () => {
@@ -159,8 +120,7 @@ describe('AgentLoop', () => {
       const failResult = mockToolResult('Error X', true);
 
       (mcClient.callTool as ReturnType<typeof vi.fn>)
-        .mockResolvedValueOnce(observeResult)
-        .mockResolvedValue(failResult); // always fail
+        .mockImplementation(async (name: string) => name === 'bot_status' ? observeResult : failResult);
 
       // LLM plans action infinitely
       chatSpy.mockResolvedValue(mockLlmResponse([toolCall]));
@@ -191,8 +151,6 @@ describe('AgentLoop', () => {
         maxIterations: 3,
         loopDelayMs: 0,
       });
-
-      const toolCall = mockToolCall('craft_item', { name: 'wooden_pickaxe' });
 
       // First call is planning, returns no tool calls
       // Second call is verification, returns achieved: true

@@ -1,104 +1,74 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve, delimiter } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const composeFile = 'docker/docker-compose.yml';
-const services = ['minecraft-server', 'mempalace'];
-const healthContainers = ['yfm-minecraft', 'yfm-mempalace'];
+const repoRoot = fileURLToPath(new URL('..', import.meta.url));
+const composeFile = join(repoRoot, 'docker/docker-compose.yml');
+const containers = [
+  ['Minecraft container health', 'yfm-minecraft'],
+  ['MemPalace container health', 'yfm-mempalace'],
+];
 
-/**
- * Resolve the docker binary path.
- * On macOS, Docker Desktop may not be on PATH (especially in VS Code terminals).
- */
-function resolveDocker() {
-  const candidates = [
-    join(homedir(), '.docker', 'bin', 'docker'),
-    '/usr/local/bin/docker',
-    '/opt/homebrew/bin/docker',
-    '/Applications/Docker.app/Contents/Resources/bin/docker',
-  ];
-  for (const candidate of candidates) {
-    if (existsSync(candidate)) return candidate;
-  }
-  // Fall back to bare 'docker' and let the OS resolve it
-  return 'docker';
+export function resolveDocker() {
+  return [join(homedir(), '.docker/bin/docker'), '/usr/local/bin/docker',
+    '/opt/homebrew/bin/docker', '/Applications/Docker.app/Contents/Resources/bin/docker']
+    .find(existsSync) ?? 'docker';
 }
 
-const dockerBin = resolveDocker();
-
-function runDocker(args) {
-  const result = spawnSync(dockerBin, args, { stdio: 'inherit' });
-  if (result.error) {
-    console.error(result.error.message);
-    process.exit(1);
-  }
-  if (typeof result.status === 'number' && result.status !== 0) {
-    process.exit(result.status);
-  }
-}
-
-function dockerComposeSupportsWait() {
-  const probe = spawnSync(dockerBin, ['compose', 'up', '--help'], {
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-
-  if (probe.error) {
-    return false;
-  }
-
-  const output = `${probe.stdout || ''}\n${probe.stderr || ''}`;
-  return output.includes('--wait');
-}
-
-function getContainerHealth(container) {
-  try {
-    const value = execFileSync(
-      dockerBin,
-      ['inspect', '--format', '{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}', container],
-      { encoding: 'utf8' },
-    ).trim();
-
-    return value;
-  } catch {
-    return 'unknown';
-  }
-}
-
-async function waitForHealthyContainers(timeoutMs = 240000) {
-  const start = Date.now();
-
-  while (Date.now() - start < timeoutMs) {
-    const states = healthContainers.map((name) => getContainerHealth(name));
-    const allReady = states.every((state) => state === 'healthy' || state === 'none');
-
-    if (allReady) {
-      return;
-    }
-
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-  }
-
-  const finalStates = healthContainers
-    .map((name) => `${name}: ${getContainerHealth(name)}`)
-    .join(', ');
-  throw new Error(`Timed out waiting for services to be healthy (${finalStates})`);
+/** A stopped container with stale health data must never pass. */
+export function checkContainerHealth(docker, container, execute = execFileSync) {
+  const state = JSON.parse(execute(docker, ['inspect', '--format', '{{json .State}}', container],
+    { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 10000 }));
+  if (state.Running !== true) throw new Error(`${container} is not running (${state.Status ?? 'unknown'})`);
+  if (state.Health?.Status !== 'healthy') throw new Error(`${container} health is ${state.Health?.Status ?? 'missing'}`);
 }
 
 async function main() {
-  const baseArgs = ['compose', '-f', composeFile, 'up', ...services, '-d'];
-
-  if (dockerComposeSupportsWait()) {
-    runDocker([...baseArgs, '--wait']);
-    return;
+  const docker = resolveDocker();
+  // Docker Desktop's credential helper may be absent from the IDE terminal PATH.
+  const env = { ...process.env, PATH: [dirname(docker), '/Applications/Docker.app/Contents/Resources/bin', process.env.PATH ?? ''].join(delimiter) };
+  const run = (args, timeout = 10000) => {
+    const result = spawnSync(docker, args, { env, encoding: 'utf8', timeout });
+    if (result.error) throw result.error;
+    if (result.status !== 0) throw new Error(result.stderr.trim() || `Docker exited with code ${result.status}`);
+    return result.stdout;
+  };
+  const check = async (name, operation) => {
+    try { await operation(); console.log(`${name}: passed`); return true; }
+    catch (error) {
+      console.error(`${name}: failed`);
+      console.error(`  ${String(error instanceof Error ? error.message : error).replace(/\s+/g, ' ').slice(0, 400)}`);
+      return false;
+    }
+  };
+  if (!await check('Docker daemon', () => run(['info', '--format', '{{.ServerVersion}}']))) throw new Error('Docker is unavailable. Start Docker Desktop.');
+  if (!process.argv.includes('--check-only')) {
+    const started = await check('Docker dependencies', async () => {
+      const supportsWait = run(['compose', 'up', '--help']).includes('--wait-timeout');
+      const args = ['compose', '-f', composeFile, 'up', '-d', 'minecraft-server', 'mempalace'];
+      if (supportsWait) args.push('--wait', '--wait-timeout', '240');
+      run(args, 250000);
+      if (!supportsWait) {
+        const deadline = Date.now() + 240000;
+        while (Date.now() < deadline) {
+          if (containers.every(([, name]) => {
+            try { checkContainerHealth(docker, name); return true; } catch { return false; }
+          })) return;
+          await new Promise(resolve => setTimeout(resolve, 2000));
+        }
+        throw new Error('Timed out waiting for healthy Docker dependencies');
+      }
+    });
+    // Print individual health results even when Compose startup fails.
+    if (!started) process.exitCode = 1;
   }
-
-  runDocker(baseArgs);
-  await waitForHealthyContainers();
+  const results = [];
+  for (const [label, container] of containers) results.push(await check(label, () => checkContainerHealth(docker, container)));
+  if (results.some(passed => !passed) || process.exitCode) throw new Error('Docker startup checks failed.');
 }
 
-main().catch((error) => {
-  console.error(error instanceof Error ? error.message : String(error));
-  process.exit(1);
-});
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main().catch(error => { console.error(error.message); process.exitCode = 1; });
+}

@@ -1,46 +1,42 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod/v4';
-import type { BotManager } from '../bot-manager.js';
-import { textResult, errorResult } from '@yearn-for-mines/shared';
-import { buildObservation } from '../observation-builder.js';
-import { formatObservation } from '../observation-formatter.js';
 import { Vec3 } from 'vec3';
+import type { BotManager } from '../bot-manager.js';
+import { errorResult } from '@yearn-for-mines/shared';
+import { outcome, waitForState, messageOf } from './outcome.js';
 
-export function registerBuildTool(server: McpServer, botManager: BotManager): void {
+const FACES = [new Vec3(0, 1, 0), new Vec3(0, -1, 0), new Vec3(1, 0, 0), new Vec3(-1, 0, 0), new Vec3(0, 0, 1), new Vec3(0, 0, -1)];
+
+export function registerBuildTool(server: McpServer, manager: BotManager): void {
   server.registerTool('build', {
     title: 'Build',
-    description: 'Place blocks natively. Provide blockType and targetPos (where the block will be placed, must be adjacent to an existing block).',
-    inputSchema: { 
-      blockType: z.string(),
-      targetPos: z.object({ x: z.number(), y: z.number(), z: z.number() })
-    },
-  }, async ({ blockType, targetPos }) => {
-    const bot = botManager.currentBot;
-    if (!bot) return errorResult('Bot not connected');
-
-    const item = bot.inventory.items().find(i => i.name === blockType);
-    if (!item) {
-      const obs = buildObservation(bot, `Failed to build: No ${blockType} in inventory.`);
-      return textResult(formatObservation(obs));
-    }
-
+    description: 'Place one block from inventory at integer targetPos, attaching to a solid neighboring face within reach. Verifies the placed block. Does not navigate or replace occupied blocks.',
+    inputSchema: { blockType: z.string(), targetPos: z.object({ x: z.number().int(), y: z.number().int(), z: z.number().int() }) },
+  }, async ({ blockType, targetPos }, extra) => manager.runAction(extra.signal, async signal => {
+    const bot = manager.currentBot;
+    if (!bot) return errorResult('[DISCONNECTED] Bot not connected');
     try {
       const pos = new Vec3(targetPos.x, targetPos.y, targetPos.z);
-      // To place a block, we need a reference block. We assume the user wants to place IT on top of targetPos.y-1 
-      const referenceBlock = bot.blockAt(new Vec3(pos.x, pos.y - 1, pos.z));
-      if (!referenceBlock || referenceBlock.name === 'air') {
-        const obs = buildObservation(bot, `Failed to build: Need a solid block below target position to attach to.`);
-        return textResult(formatObservation(obs));
+      const existing = bot.blockAt(pos);
+      if (!existing) return outcome(bot, 'failed', 'Target block is in unloaded terrain.');
+      if (existing.name === blockType) return outcome(bot, 'success', 'Target already contains the requested block.', { targetReached: true });
+      if (!['air', 'cave_air', 'void_air', 'water', 'lava'].includes(existing.name)) return outcome(bot, 'failed', 'Target is occupied.');
+      const item = bot.inventory.items().find(item => item.name === blockType);
+      if (!item) return outcome(bot, 'failed', `No ${blockType} in inventory.`);
+      if (bot.entity.position.distanceTo(pos) > 5) return outcome(bot, 'failed', 'Target is outside placement reach.');
+      for (const face of FACES) {
+        const reference = bot.blockAt(pos.minus(face));
+        if (!reference || reference.boundingBox !== 'block') continue;
+        signal.throwIfAborted();
+        await bot.equip(item, 'hand');
+        await bot.placeBlock(reference, face);
+        const reached = await waitForState(() => bot.blockAt(pos)?.name === blockType, 1500, signal);
+        return outcome(bot, reached ? 'success' : 'failed', reached ? `Placed ${blockType}.` : 'Server did not confirm the requested block at target.', { target: targetPos, targetReached: reached });
       }
-
-      await bot.equip(item, 'hand');
-      await bot.placeBlock(referenceBlock, new Vec3(0, 1, 0));
-
-      const obs = buildObservation(bot, `Successfully built ${blockType} at ${pos.x},${pos.y},${pos.z}.`);
-      return textResult(formatObservation(obs));
-    } catch (error: any) {
-      const obs = buildObservation(bot, `Failed to build ${blockType}: ${error.message}`);
-      return textResult(formatObservation(obs));
+      return outcome(bot, 'failed', 'No solid neighboring face to attach to.');
+    } catch (error) {
+      signal.throwIfAborted();
+      return outcome(bot, 'failed', messageOf(error));
     }
-  });
+  }));
 }

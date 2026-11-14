@@ -21,7 +21,7 @@ describe('BotConfig schema', () => {
     expect(result.host).toBe('localhost');
     expect(result.port).toBe(25565);
     expect(result.username).toBe('YearnForMines');
-    expect(result.version).toBe('1.21.4');
+    expect(result.version).toBe('26.1.2');
     expect(result.auth).toBe('offline');
   });
 
